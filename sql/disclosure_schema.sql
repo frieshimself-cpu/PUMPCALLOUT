@@ -137,7 +137,7 @@ FROM wallets;
 CREATE VIEW v_trades_classified AS
 SELECT
   t.venue, t.trade_id, t.market, t.ts, t.price, t.base_qty, t.notional_usd,
-  t.maker_address, t.taker_address, t.taker_side, t.source,
+  t.maker_address, t.taker_address, t.taker_side, t.source, t.ingested_at,
   mw.label AS maker_label,
   tw.label AS taker_label,
   (mw.address IS NOT NULL) AS maker_is_protocol,
