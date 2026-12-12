@@ -125,8 +125,30 @@ export class CircuitBreaker {
   private halted: Trip[] | null = null;
   private pausedUntil = 0;
   private active = new Set<string>();
+  private writes = new Set<Promise<unknown>>();
 
-  constructor(readonly wallet: string, private readonly sink: RiskEventSink, private readonly t: RiskThresholds = RISK_THRESHOLDS) {}
+  constructor(
+    readonly wallet: string,
+    private readonly sink: RiskEventSink,
+    private readonly t: RiskThresholds = RISK_THRESHOLDS,
+    private readonly onError: (err: unknown) => void = (err) => console.error('[breaker]', err),
+  ) {}
+
+  private write(p: void | Promise<void>): void {
+    const q: Promise<unknown> = Promise.resolve(p)
+      .catch((err) => this.onError(err))
+      .finally(() => this.writes.delete(q));
+    this.writes.add(q);
+  }
+
+  async flush(): Promise<void> {
+    while (this.writes.size) await Promise.all([...this.writes]);
+  }
+
+  /** Re-latch a halt that was recorded and never reset, e.g. after a process restart. */
+  restoreHalt(trips: Trip[]): void {
+    if (trips.length) this.halted = trips;
+  }
 
   update(s: RiskSnapshot): { mode: RiskMode; trips: Trip[] } {
     if (s.wallet !== this.wallet) throw new Error(`snapshot for ${s.wallet} sent to breaker for ${this.wallet}`);
@@ -134,7 +156,7 @@ export class CircuitBreaker {
 
     // Record each breaker once when it trips, not on every tick while it stays tripped.
     const now = new Set(trips.map((tr) => `${tr.breaker}:${tr.mode}`));
-    for (const tr of trips) if (!this.active.has(`${tr.breaker}:${tr.mode}`)) void this.sink.recordRiskEvent({ ts: s.now, wallet: this.wallet, trip: tr });
+    for (const tr of trips) if (!this.active.has(`${tr.breaker}:${tr.mode}`)) this.write(this.sink.recordRiskEvent({ ts: s.now, wallet: this.wallet, trip: tr }));
     this.active = now;
 
     let mode = worst(trips);
@@ -156,6 +178,6 @@ export class CircuitBreaker {
     this.halted = null;
     this.pausedUntil = 0;
     this.active.clear();
-    void this.sink.recordRiskReset({ ts: now, wallet: this.wallet, operator, reason });
+    this.write(this.sink.recordRiskReset({ ts: now, wallet: this.wallet, operator, reason }));
   }
 }

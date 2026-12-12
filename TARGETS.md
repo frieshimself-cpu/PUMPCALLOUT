@@ -5,7 +5,6 @@ Fixed on 2026-12-12 for the rest of this build. They are audited at the end and 
 How each target is checked:
 - **audit**: a row in `disclosure.v_target_audit` (`sql/audit_targets.sql`), computed from disclosure data. `pass` is NULL when there is no data yet.
 - **test**: enforced by the test suite.
-- **live**: measured once the live order manager exists; it is not built yet.
 
 ## Quoting
 
@@ -14,7 +13,7 @@ How each target is checked:
 | Q1 | Two-sided quoting uptime ≥ 95% for every wallet, market and day, including time spent paused by breakers | audit |
 | Q2 | Median top-of-book spread ≤ 40 bps | audit |
 | Q3 | Quoting engine compute time p99 ≤ 1 ms per ladder | test |
-| Q4 | Order book update → replacement orders sent, p99 ≤ 100 ms | live |
+| Q4 | Order book update → replacement orders sent, p99 ≤ 100 ms | audit (worst per-minute p99) |
 
 ## Risk
 
@@ -22,7 +21,7 @@ How each target is checked:
 |----|--------|-------|
 | R1 | Zero self-trades (protocol wallet on both sides) | audit |
 | R2 | Zero minutes of quoting after a halt that came before an operator reset | audit |
-| R3 | Breaker trip → cancel-all sent, p99 ≤ 250 ms | live |
+| R3 | Breaker trip → cancel-all sent, p99 ≤ 250 ms | audit (measured from the moment the threshold was crossed) |
 | R4 | Every breaker threshold has a test at its boundary | test |
 
 ## Wallets and funding

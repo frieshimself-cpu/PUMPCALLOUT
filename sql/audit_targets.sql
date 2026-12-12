@@ -18,6 +18,8 @@ r2 AS (
   WHERE q.two_sided_seconds > 0
     AND NOT EXISTS (SELECT 1 FROM risk_resets r WHERE r.wallet = q.wallet AND r.ts > e.ts AND r.ts <= q.minute)
 ),
+q4 AS (SELECT max(p99_ms)::numeric AS v FROM latency_stats WHERE metric = 'book_to_send'),
+r3 AS (SELECT percentile_cont(0.99) WITHIN GROUP (ORDER BY latency_ms)::numeric AS v FROM cancel_all_events),
 w2 AS (SELECT count(*)::numeric AS v FROM wallet_transfers
        WHERE approval = 'auto' AND purpose IN ('top_up', 'gas_top_up') AND amount_usd > 25000),
 w3 AS (SELECT max(s)::numeric AS v FROM (
@@ -41,8 +43,10 @@ SELECT id, target, measured, comparator, threshold,
 FROM (
   SELECT 'Q1'  AS id, 'min daily two-sided uptime'            AS target, (SELECT v FROM q1)  AS measured, '>=' AS comparator, 0.95   AS threshold
   UNION ALL SELECT 'Q2',  'median top-of-book spread (bps)',  (SELECT v FROM q2),  '<=', 40
+  UNION ALL SELECT 'Q4',  'worst per-minute p99 book->send (ms)', (SELECT v FROM q4), '<=', 100
   UNION ALL SELECT 'R1',  'self-trades',                      CASE WHEN (SELECT trades FROM has)    THEN (SELECT v FROM r1)  END, '<=', 0
   UNION ALL SELECT 'R2',  'minutes quoted while halted',      CASE WHEN (SELECT quotes FROM has)    THEN (SELECT v FROM r2)  END, '<=', 0
+  UNION ALL SELECT 'R3',  'p99 trip->cancel-all dispatch (ms)', (SELECT v FROM r3), '<=', 250
   UNION ALL SELECT 'W2',  'auto top-ups above $25k',          CASE WHEN (SELECT transfers FROM has) THEN (SELECT v FROM w2)  END, '<=', 0
   UNION ALL SELECT 'W3',  'max auto top-ups per UTC day ($)', (SELECT v FROM w3),  '<=', 100000
   UNION ALL SELECT 'W5',  'trades outside registered window', CASE WHEN (SELECT trades FROM has)    THEN (SELECT v FROM w5)  END, '<=', 0

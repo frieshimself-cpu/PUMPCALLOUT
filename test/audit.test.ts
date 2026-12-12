@@ -24,16 +24,26 @@ async function fresh() {
 }
 
 describe('target audit view', () => {
-  it('reports every target as unmeasured (pass NULL) with no data', async () => {
+  it('reports no-data targets as NULL and an idle registered wallet as 0% uptime', async () => {
     const { audit } = await fresh();
     const rows = await audit();
-    expect(Object.keys(rows).sort()).toEqual(['D1', 'Q1', 'Q2', 'R1', 'R2', 'RW1', 'RW2', 'W2', 'W3', 'W5']);
-    for (const r of Object.values(rows)) expect(r.pass).toBeNull();
+    expect(Object.keys(rows).sort()).toEqual(['D1', 'Q1', 'Q2', 'Q4', 'R1', 'R2', 'R3', 'RW1', 'RW2', 'W2', 'W3', 'W5']);
+    // A registered market-maker wallet that never quoted is 0% uptime, not "no data".
+    expect(rows.Q1).toMatchObject({ measured: '0.0000', pass: false });
+    for (const [id, r] of Object.entries(rows)) if (id !== 'Q1') expect([id, r.pass]).toEqual([id, null]);
   });
 
   it('passes on clean data', async () => {
     const { db, sink, audit } = await fresh();
-    for (let i = 0; i < 60; i++) await sink.recordQuoteStats(T0 + i * MIN, HOT1, 'TOKEN-USDC', 60, 34, 10_000);
+    // Fully two-sided every minute from registration until now.
+    await db.query(
+      `INSERT INTO disclosure.quote_stats (minute, wallet, market, two_sided_seconds, avg_spread_bps, avg_depth_usd)
+       SELECT m, $1, 'TOKEN-USDC', 60, 34, 10000
+       FROM generate_series('2026-12-01T00:00:00Z'::timestamptz, date_trunc('minute', now()), interval '1 minute') m`,
+      [HOT1],
+    );
+    await sink.recordLatency(T0, HOT1, 'book_to_send', 100, 4, 9);
+    await sink.recordCancelAll(T0, HOT1, 'TOKEN-USDC', 'stale_data', 101);
     await sink.recordTransfer('0xt1', T0, { from: FUNDING, to: HOT1, asset: 'USDC', amount: 20_000, amountUsd: 20_000, purpose: 'top_up', decision: { kind: 'auto', reason: '' } });
     await sink.recordRewardClaim({ ts: T0, wallet: HOT1, receiver: REWARDS, program: 'p', epoch: 1, txId: '0xc', amount: 100, valueUsd: 100, costUsd: 2, reason: '' });
     await db.query(
@@ -55,6 +65,8 @@ describe('target audit view', () => {
     await sink.recordTransfer('0xt1', T0, { from: FUNDING, to: HOT1, asset: 'USDC', amount: 60_000, amountUsd: 60_000, purpose: 'top_up', decision: { kind: 'auto', reason: '' } });
     await sink.recordTransfer('0xt2', T0, { from: FUNDING, to: HOT1, asset: 'USDC', amount: 60_000, amountUsd: 60_000, purpose: 'top_up', decision: { kind: 'auto', reason: '' } });
     await sink.recordRewardClaim({ ts: T0, wallet: HOT1, receiver: REWARDS, program: 'p', epoch: 1, txId: '0xc', amount: 5, valueUsd: 5, costUsd: 6, reason: '' });
+    await sink.recordLatency(T0, HOT1, 'book_to_send', 100, 150, 400);
+    await sink.recordCancelAll(T0, HOT1, 'TOKEN-USDC', 'stale_data', 600);
     await db.query(
       `INSERT INTO disclosure.trades (venue, trade_id, market, ts, price, base_qty, notional_usd, maker_address, taker_address, taker_side, source, ingested_at)
        VALUES ('dex','t1','TOKEN-USDC','2026-12-12T12:00:00Z',1,10,10,$1,$2,'buy','chain_indexer','2026-12-12T12:10:00Z')`,
@@ -62,7 +74,7 @@ describe('target audit view', () => {
     );
     const rows = await audit();
     const failed = Object.entries(rows).filter(([, r]) => r.pass === false).map(([id]) => id).sort();
-    expect(failed).toEqual(['D1', 'Q1', 'Q2', 'R1', 'R2', 'RW1', 'RW2', 'W2', 'W3']);
+    expect(failed).toEqual(['D1', 'Q1', 'Q2', 'Q4', 'R1', 'R2', 'R3', 'RW1', 'RW2', 'W2', 'W3']);
     expect(Number(rows.R2!.measured)).toBe(2);
   });
 });

@@ -18,6 +18,7 @@
  */
 import type { WalletRegistry } from '../wallets/registry.js';
 import type { RiskMode } from '../risk/breakers.js';
+import { systemClock, type Clock } from '../util/clock.js';
 
 export interface PendingRewards {
   program: string;
@@ -119,18 +120,9 @@ export interface RewardClaimSink {
   }): void | Promise<void>;
 }
 
-export interface Clock {
-  now(): number;
-  schedule(fn: () => void, delayMs: number): () => void;
-}
+export { type Clock, systemClock } from '../util/clock.js';
 
-export const systemClock: Clock = {
-  now: () => Date.now(),
-  schedule: (fn, ms) => {
-    const t = setTimeout(fn, Math.max(0, ms));
-    return () => clearTimeout(t);
-  },
-};
+const START_STAGGER_MS = 5_000;
 
 export class ClaimLoop {
   private readonly state = new Map<string, ClaimState>();
@@ -150,10 +142,11 @@ export class ClaimLoop {
     if (this.running) return;
     this.running = true;
     const wallets = this.registry.active({ role: 'market_maker' });
-    // Stagger first checks evenly across one poll interval so claims don't all land at once.
+    // Stagger first checks by a few seconds per wallet so claims don't all land at once. Kept short so a
+    // process that restarts often still reaches every wallet.
     wallets.forEach((w, i) => {
       this.state.set(w.address, { lastClaimAt: null, consecutiveFailures: 0 });
-      this.scheduleAt(w.address, this.clock.now() + Math.floor((i * this.cfg.pollIntervalMs) / wallets.length));
+      this.scheduleAt(w.address, this.clock.now() + i * START_STAGGER_MS);
     });
   }
 

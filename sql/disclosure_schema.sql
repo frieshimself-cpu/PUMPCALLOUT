@@ -128,6 +128,25 @@ CREATE TABLE quote_stats (
   PRIMARY KEY (wallet, market, minute)
 );
 
+CREATE TABLE latency_stats (
+  minute   timestamptz   NOT NULL,
+  wallet   text          NOT NULL REFERENCES wallets(address),
+  metric   text          NOT NULL CHECK (metric IN ('book_to_send')),
+  n        integer       NOT NULL CHECK (n > 0),
+  p99_ms   numeric(12,3) NOT NULL CHECK (p99_ms >= 0),
+  max_ms   numeric(12,3) NOT NULL CHECK (max_ms >= p99_ms),
+  PRIMARY KEY (wallet, metric, minute)
+);
+
+CREATE TABLE cancel_all_events (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  ts          timestamptz   NOT NULL,
+  wallet      text          NOT NULL REFERENCES wallets(address),
+  market      text          NOT NULL,
+  breaker     text          NOT NULL,
+  latency_ms  numeric(12,3) NOT NULL CHECK (latency_ms >= 0)
+);
+
 -- ---------------------------------------------------------------- views
 
 CREATE VIEW v_wallets AS
@@ -206,13 +225,41 @@ UNION ALL
 SELECT r.ts, r.wallet, w.label, 'manual_reset', 'normal', NULL, NULL, r.reason
 FROM risk_resets r JOIN wallets w ON w.address = r.wallet;
 
+-- Uptime is measured against every minute a market-maker wallet was registered
+-- (UTC days, up to now), so minutes with no quote_stats row count as zero.
 CREATE VIEW v_daily_quote_uptime AS
-SELECT date_trunc('day', minute) AS day, wallet, market,
-       round(sum(two_sided_seconds)::numeric / (count(*) * 60), 4) AS two_sided_uptime,
-       round(avg(avg_spread_bps), 3) AS avg_spread_bps,
-       round(avg(avg_depth_usd), 2)  AS avg_depth_usd
-FROM quote_stats
-GROUP BY 1, 2, 3;
+WITH days AS (
+  SELECT w.address AS wallet, w.label, d AS day,
+         greatest(d, w.added_at) AS from_ts,
+         least(d + interval '1 day', coalesce(w.retired_at, 'infinity'::timestamptz), now()) AS to_ts
+  FROM wallets w
+  CROSS JOIN LATERAL generate_series(
+    date_trunc('day', w.added_at, 'UTC'),
+    date_trunc('day', least(coalesce(w.retired_at, now()), now()), 'UTC'),
+    interval '1 day') AS d
+  WHERE w.role = 'market_maker'
+)
+SELECT d.day, d.wallet, d.label,
+       round(extract(epoch FROM d.to_ts - d.from_ts)::numeric / 60, 1)            AS expected_minutes,
+       coalesce(sum(q.two_sided_seconds), 0)                                       AS two_sided_seconds,
+       round(least(1, coalesce(sum(q.two_sided_seconds), 0)
+             / nullif(extract(epoch FROM d.to_ts - d.from_ts), 0))::numeric, 4)    AS two_sided_uptime,
+       round(avg(q.avg_spread_bps), 3)                                             AS avg_spread_bps,
+       round(avg(q.avg_depth_usd), 2)                                              AS avg_depth_usd
+FROM days d
+LEFT JOIN quote_stats q
+  ON q.wallet = d.wallet AND q.minute >= date_trunc('minute', d.from_ts) AND q.minute < d.to_ts
+WHERE d.to_ts > d.from_ts
+GROUP BY d.day, d.wallet, d.label, d.from_ts, d.to_ts;
+
+-- Per-minute latency from book receipt to replacement orders sent (target Q4).
+CREATE VIEW v_latency AS
+SELECT minute, wallet, metric, n, p99_ms, max_ms FROM latency_stats;
+
+-- Every cancel-all with its dispatch latency from the moment the breaker threshold was crossed (target R3).
+CREATE VIEW v_cancel_all_events AS
+SELECT c.ts, c.wallet, w.label, c.market, c.breaker, c.latency_ms
+FROM cancel_all_events c JOIN wallets w ON w.address = c.wallet;
 
 -- ---------------------------------------------------------------- access
 
@@ -225,5 +272,6 @@ END $$;
 GRANT USAGE ON SCHEMA disclosure TO disclosure_reader;
 GRANT SELECT ON
   registry_versions, v_wallets, v_trades_classified, v_daily_volume_split, v_disclosure_exceptions,
-  v_wallet_balances_latest, v_transfers, v_rewards_by_epoch, v_risk_events, v_daily_quote_uptime
+  v_wallet_balances_latest, v_transfers, v_rewards_by_epoch, v_risk_events, v_daily_quote_uptime,
+  v_latency, v_cancel_all_events
 TO disclosure_reader;

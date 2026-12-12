@@ -41,7 +41,7 @@ export interface TransferIntent {
   asset: string;
   amount: number;
   amountUsd: number;
-  purpose: 'top_up' | 'sweep' | 'gas_top_up';
+  purpose: 'top_up' | 'sweep' | 'gas_top_up' | 'treasury' | 'reward_forward';
   decision: Decision;
 }
 

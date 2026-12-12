@@ -77,8 +77,13 @@ describe('disclosure schema', () => {
     expect(transfers.rows).toEqual([{ from_label: 'PUMPCALLOUT Funding (warm)', approval: 'auto' }]);
     const risk = await db.query<{ breaker: string }>(`SELECT breaker FROM disclosure.v_risk_events ORDER BY ts`);
     expect(risk.rows.map((r) => r.breaker)).toEqual(['self_trade', 'manual_reset']);
-    const up = await db.query<{ two_sided_uptime: string }>(`SELECT two_sided_uptime FROM disclosure.v_daily_quote_uptime`);
-    expect(Number(up.rows[0]!.two_sided_uptime)).toBeCloseTo(0.9);
+    // One quoted minute out of a full registered day: the denominator is every registered minute, not just rows present.
+    const up = await db.query<{ two_sided_seconds: string; two_sided_uptime: string; expected_minutes: string }>(
+      `SELECT two_sided_seconds, two_sided_uptime, expected_minutes FROM disclosure.v_daily_quote_uptime WHERE day = '2026-12-12'`,
+    );
+    expect(Number(up.rows[0]!.two_sided_seconds)).toBe(54);
+    expect(Number(up.rows[0]!.expected_minutes)).toBeGreaterThan(60);
+    expect(Number(up.rows[0]!.two_sided_uptime)).toBeLessThan(0.05);
   });
 
   it('rejects transfers and claims involving unregistered wallets', async () => {
