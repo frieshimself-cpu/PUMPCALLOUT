@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "published_at": "2026-12-12T00:00:00Z",
+  "wallets": [
+    {
+      "address": "0x1111111111111111111111111111111111111111",
+      "label": "PUMPCALLOUT Treasury (cold)",
+      "tier": "cold",
+      "role": "treasury",
+      "custody": "multisig",
+      "signers": "3-of-5",
+      "added_at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "address": "0x2222222222222222222222222222222222222222",
+      "label": "PUMPCALLOUT Funding (warm)",
+      "tier": "warm",
+      "role": "funding",
+      "custody": "multisig",
+      "signers": "2-of-3",
+      "added_at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "address": "0x3333333333333333333333333333333333333333",
+      "label": "PUMPCALLOUT Rewards (warm)",
+      "tier": "warm",
+      "role": "reward_receiver",
+      "custody": "multisig",
+      "signers": "2-of-3",
+      "added_at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "address": "0x4444444444444444444444444444444444444444",
+      "label": "PUMPCALLOUT MM #1 (hot)",
+      "tier": "hot",
+      "role": "market_maker",
+      "custody": "kms",
+      "strategy": "two-sided-bands",
+      "venue": "example-dex:TOKEN-USDC",
+      "added_at": "2026-12-01T00:00:00Z"
+    }
+  ]
+}
